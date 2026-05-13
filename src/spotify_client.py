@@ -41,6 +41,8 @@ class Track:
         popularity: Popularity score (0-100)
         artist_ids: List of artist Spotify IDs who performed the track
         album_id: Spotify album ID the track belongs to
+        artists: List of artist dicts with id and name (for graph building)
+        album: Dict with album info including id, name, release_date
     """
     id: str
     name: str
@@ -48,6 +50,8 @@ class Track:
     popularity: int
     artist_ids: List[str] = field(default_factory=list)
     album_id: str = ""
+    artists: List[Dict[str, str]] = field(default_factory=list)
+    album: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -274,30 +278,48 @@ class SpotifyClient:
                     if not track_id:
                         continue
                     
-                    # Extract artist IDs safely - use fallback empty list if missing
+                    # Extract artist data safely
                     artist_ids = []
-                    artists = track_data.get('artists', [])
-                    if artists:
-                        artist_ids = [
-                            artist.get('id') 
-                            for artist in artists
-                            if artist.get('id')
-                        ]
+                    artists_list = []
+                    artists_data = track_data.get('artists', [])
+                    for artist in artists_data:
+                        if artist and artist.get('id'):
+                            artist_ids.append(artist['id'])
+                            artists_list.append({
+                                'id': artist['id'],
+                                'name': artist.get('name', 'Unknown Artist')
+                            })
                     
-                    # Extract album ID with fallback
+                    # Extract album data with full info
                     album_id = ''
+                    album_dict = {}
                     album_data = track_data.get('album')
                     if album_data:
                         album_id = album_data.get('id', '')
+                        album_dict = {
+                            'id': album_id,
+                            'name': album_data.get('name', 'Unknown Album'),
+                            'release_date': album_data.get('release_date', ''),
+                            'release_year': 0
+                        }
+                        # Extract year from release_date
+                        release_date = album_data.get('release_date', '')
+                        if release_date and len(release_date) >= 4:
+                            try:
+                                album_dict['release_year'] = int(release_date[:4])
+                            except ValueError:
+                                album_dict['release_year'] = 0
                     
-                    # Build Track object with safe defaults for all fields
+                    # Build Track object with full artist and album data
                     track = Track(
                         id=track_id,
                         name=track_data.get('name') or 'Unknown',
                         duration_ms=track_data.get('duration_ms') or 0,
                         popularity=track_data.get('popularity') or 0,
                         artist_ids=artist_ids,
-                        album_id=album_id
+                        album_id=album_id,
+                        artists=artists_list,
+                        album=album_dict
                     )
                     tracks.append(track)
                 
@@ -309,6 +331,19 @@ class SpotifyClient:
             
             print(f"Number of raw items fetched: {total_raw_items}")
             print(f"Number of valid tracks kept: {len(tracks)}")
+            
+            # Debug: Print first normalized track
+            if tracks:
+                first_track = tracks[0]
+                print("\n=== FIRST NORMALIZED TRACK ===")
+                print(f"ID: {first_track.id}")
+                print(f"Name: {first_track.name}")
+                print(f"Duration: {first_track.duration_ms}ms")
+                print(f"Popularity: {first_track.popularity}")
+                print(f"Artists ({len(first_track.artists)}): {first_track.artists}")
+                print(f"Album: {first_track.album}")
+                print("===============================\n")
+            
             return tracks
             
         except spotipy.exceptions.SpotifyException as e:
@@ -316,9 +351,10 @@ class SpotifyClient:
     
     def get_artist_details(self, artist_ids: List[str]) -> List[Artist]:
         """
-        Fetch details for multiple artists at once.
+        Fetch details for multiple artists using single API calls.
         
-        Spotify allows batch requests up to 50 artist IDs at a time.
+        Note: Using individual Get Artist calls instead of batch endpoints
+        as batch endpoints may be deprecated or return incomplete data.
         
         Args:
             artist_ids: List of Spotify artist IDs
@@ -331,32 +367,61 @@ class SpotifyClient:
         
         artists = []
         
-        # Remove duplicates
-        unique_ids = list(set(artist_ids))
+        # Remove duplicates while preserving order
+        seen = set()
+        unique_ids = []
+        for aid in artist_ids:
+            if aid not in seen:
+                seen.add(aid)
+                unique_ids.append(aid)
         
-        # Spotify API allows max 50 IDs per request
-        batch_size = 50
+        print(f"Fetching details for {len(unique_ids)} artists individually...")
         
-        try:
-            for i in range(0, len(unique_ids), batch_size):
-                batch = unique_ids[i:i + batch_size]
-                results = self.client.artists(batch)
+        # Fetch each artist individually to avoid batch endpoint issues
+        for i, artist_id in enumerate(unique_ids):
+            try:
+                artist_data = self.client.artist(artist_id)
                 
-                for artist_data in results['artists']:
-                    if artist_data:  # Skip None results
-                        artist = Artist(
-                            id=artist_data['id'],
-                            name=artist_data['name'],
-                            genres=artist_data.get('genres', []),
-                            popularity=artist_data.get('popularity', 0)
-                        )
-                        artists.append(artist)
-            
-            return artists
-            
-        except spotipy.exceptions.SpotifyException as e:
-            print(f"Error fetching artist details: {e.msg}")
-            return []
+                if artist_data:
+                    # Handle missing fields gracefully
+                    # Genre and popularity fields may be deprecated/missing
+                    genres = artist_data.get('genres', [])
+                    popularity = artist_data.get('popularity', 0)
+                    
+                    artist = Artist(
+                        id=artist_data['id'],
+                        name=artist_data['name'],
+                        genres=genres if genres else [],
+                        popularity=popularity if popularity else 0
+                    )
+                    artists.append(artist)
+                    
+                    # Progress indicator every 10 artists
+                    if (i + 1) % 10 == 0:
+                        print(f"  Fetched {i + 1}/{len(unique_ids)} artists...")
+                        
+            except spotipy.exceptions.SpotifyException as e:
+                print(f"  Warning: Could not fetch artist {artist_id}: {e.msg}")
+                # Create a minimal artist record if fetch fails
+                artists.append(Artist(
+                    id=artist_id,
+                    name='Unknown Artist',
+                    genres=[],
+                    popularity=0
+                ))
+            except Exception as e:
+                print(f"  Warning: Unexpected error fetching artist {artist_id}: {e}")
+        
+        print(f"Successfully fetched details for {len(artists)} artists")
+        
+        # Report genre availability
+        artists_with_genres = sum(1 for a in artists if a.genres)
+        if artists_with_genres == 0:
+            print("Note: Spotify returned no genre metadata for any artists. Genre-based features will be limited.")
+        else:
+            print(f"Artists with genre data: {artists_with_genres}/{len(artists)}")
+        
+        return artists
     
     def get_album_details(self, album_ids: List[str]) -> List[Album]:
         """

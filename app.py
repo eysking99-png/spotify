@@ -218,6 +218,142 @@ def analyze_playlist(playlist_id: str):
         return None
 
 
+def generate_graph_verificationReport(graph_builder, playlist_id: str) -> dict:
+    """
+    Generate a comprehensive verification report showing all graph nodes and relationships.
+    
+    Args:
+        graph_builder: GraphBuilder instance with neo4j_client
+        playlist_id: Spotify playlist ID
+        
+    Returns:
+        Dictionary with counts of all node types and relationships
+    """
+    results = {
+        'nodes': {},
+        'relationships': {},
+        'playlist_stats': {}
+    }
+    
+    try:
+        # Count all node types (genre removed from active use)
+        node_queries = {
+            'tracks': 'MATCH (t:Track) RETURN count(t) as count',
+            'artists': 'MATCH (a:Artist) RETURN count(a) as count',
+            'albums': 'MATCH (al:Album) RETURN count(al) as count',
+            'playlists': 'MATCH (p:Playlist) RETURN count(p) as count'
+        }
+        
+        for node_type, query in node_queries.items():
+            result = graph_builder.neo4j_client.execute_query(query, {})
+            results['nodes'][node_type] = result[0].get('count', 0) if result else 0
+        
+        # Count all relationship types (HAS_GENRE removed from active use)
+        rel_queries = {
+            'CONTAINS': 'MATCH ()-[r:CONTAINS]->() RETURN count(r) as count',
+            'BY': 'MATCH ()-[r:BY]->() RETURN count(r) as count',
+            'ON_ALBUM': 'MATCH ()-[r:ON_ALBUM]->() RETURN count(r) as count'
+        }
+        
+        for rel_type, query in rel_queries.items():
+            result = graph_builder.neo4j_client.execute_query(query, {})
+            results['relationships'][rel_type] = result[0].get('count', 0) if result else 0
+        
+        # Count playlist-specific stats (genre counts removed)
+        playlist_query = """
+        MATCH (p:Playlist {id: $playlist_id})
+        OPTIONAL MATCH (p)-[c:CONTAINS]->(t:Track)
+        OPTIONAL MATCH (t)-[b:BY]->(a:Artist)
+        OPTIONAL MATCH (t)-[o:ON_ALBUM]->(al:Album)
+        RETURN 
+            count(DISTINCT t) as track_count,
+            count(DISTINCT a) as artist_count,
+            count(DISTINCT al) as album_count,
+            count(DISTINCT c) as contains_rels,
+            count(DISTINCT b) as by_rels,
+            count(DISTINCT o) as on_album_rels
+        """
+        
+        pl_result = graph_builder.neo4j_client.execute_query(playlist_query, {'playlist_id': playlist_id})
+        if pl_result:
+            results['playlist_stats'] = pl_result[0]
+        
+        return results
+    except Exception as e:
+        results['error'] = str(e)
+        return results
+
+
+def render_verification_report(report: dict):
+    """
+    Render the verification report in the UI (collapsible).
+    
+    Args:
+        report: Dictionary with node/relationship counts
+    """
+    with st.expander("Debug / Graph Stats"):
+        st.markdown("### 📊 Graph Verification Report")
+        st.markdown("<div style='font-size: 0.85rem; color: #B3B3B3; margin-bottom: 1rem;'>Verifying all nodes and relationships were created correctly...</div>", unsafe_allow_html=True)
+        
+        if 'error' in report:
+            st.error(f"Error generating report: {report['error']}")
+            return
+        
+        # Display nodes (genres removed - using track/artist/era patterns instead)
+        st.markdown("**Nodes:**")
+        node_cols = st.columns(4)
+        node_labels = [
+            ('tracks', '🎵 Tracks', '#1DB954'),
+            ('artists', '🎤 Artists', '#1DB954'),
+            ('albums', '💿 Albums', '#1DB954'),
+            ('playlists', '📋 Playlists', '#1DB954')
+        ]
+        for col, (key, label, color) in zip(node_cols, node_labels):
+            count = report['nodes'].get(key, 0)
+            status = "✅" if count > 0 else "⚠️"
+            col.markdown(f"""
+            <div style='text-align: center; padding: 0.5rem; background-color: #191414; border-radius: 8px;'>
+                <div style='font-size: 1.5rem;'>{status}</div>
+                <div style='font-size: 1.2rem; font-weight: bold; color: {color};'>{count}</div>
+                <div style='font-size: 0.8rem; color: #B3B3B3;'>{label}</div>
+            </div>
+            """, unsafe_allow_html=True)
+        
+        # Display relationships
+        st.markdown("**Relationships:**")
+        rel_cols = st.columns(3)
+        rel_labels = [
+            ('CONTAINS', '📎 CONTAINS', '#1DB954'),
+            ('BY', '👤 BY', '#1DB954'),
+            ('ON_ALBUM', '💿 ON_ALBUM', '#1DB954')
+        ]
+        for col, (key, label, color) in zip(rel_cols, rel_labels):
+            count = report['relationships'].get(key, 0)
+            status = "✅" if count > 0 else "⚠️"
+            col.markdown(f"""
+            <div style='text-align: center; padding: 0.5rem; background-color: #191414; border-radius: 8px;'>
+                <div style='font-size: 1.5rem;'>{status}</div>
+                <div style='font-size: 1.2rem; font-weight: bold; color: {color};'>{count}</div>
+                <div style='font-size: 0.8rem; color: #B3B3B3;'>{label}</div>
+            </div>
+            """, unsafe_allow_html=True)
+        
+        # Summary
+        nodes_ok = report['nodes'].get('tracks', 0) > 0 and report['nodes'].get('artists', 0) > 0
+        rels_ok = report['relationships'].get('CONTAINS', 0) > 0 and report['relationships'].get('BY', 0) > 0
+        albums_ok = report['nodes'].get('albums', 0) > 0
+        
+        st.markdown("<hr style='border-top: 1px solid #333; margin: 1rem 0;'>", unsafe_allow_html=True)
+        
+        if nodes_ok and rels_ok and albums_ok:
+            st.success("✅ Graph import verification passed! Tracks, artists, and albums are properly connected.")
+        elif nodes_ok and rels_ok:
+            st.warning("⚠️ Core graph structure verified, but album data may be incomplete.")
+        else:
+            st.error("❌ Graph import verification failed. Some nodes or relationships are missing.")
+
+
+
 def get_recommendations(playlist_id: str):
     """
     Generate recommendations for a playlist.
@@ -284,22 +420,40 @@ def render_playlist_input():
 def render_metrics_cards(analysis: dict):
     """
     Render the main metrics as styled cards.
+    Conditionally shows Avg Popularity based on data availability.
     
     Args:
         analysis: Analysis dictionary from analyzer
     """
-    col1, col2, col3, col4 = st.columns(4)
+    total_tracks = analysis.get('total_tracks', 0)
+    total_artists = analysis.get('total_artists', 0)
+    avg_popularity = analysis.get('avg_popularity', 0) or 0
+    total_duration = analysis.get('duration_stats', {}).get('total_minutes', 0) or 0
+    has_popularity = avg_popularity > 0
     
-    metrics = [
-        (col1, analysis.get('total_tracks', 0), "Total Tracks"),
-        (col2, analysis.get('total_artists', 0), "Unique Artists"),
-        (col3, f"{analysis.get('avg_popularity', 0) or 0:.1f}", "Avg Popularity"),
-        (col4, f"{analysis.get('duration_stats', {}).get('total_minutes', 0) or 0:.1f}m", "Total Duration"),
-    ]
+    if has_popularity:
+        # Show all 4 cards when popularity is available
+        cols = st.columns(4)
+        metrics = [
+            (cols[0], total_tracks, "Total Tracks"),
+            (cols[1], total_artists, "Unique Artists"),
+            (cols[2], f"{avg_popularity:.1f}", "Avg Popularity"),
+            (cols[3], f"{total_duration:.1f}m", "Total Duration"),
+        ]
+    else:
+        # Show only 3 cards when popularity is unavailable
+        cols = st.columns(3)
+        metrics = [
+            (cols[0], total_tracks, "Total Tracks"),
+            (cols[1], total_artists, "Unique Artists"),
+            (cols[2], f"{total_duration:.1f}m", "Total Duration"),
+        ]
     
     for col, value, label in metrics:
         with col:
             st.metric(label=label, value=value)
+    
+    return has_popularity
 
 
 def render_top_artists_chart(top_artists: list):
@@ -349,12 +503,12 @@ def render_top_artists_chart(top_artists: list):
 def render_top_genres_chart(top_genres: list):
     """
     Render a pie chart of top genres.
+    Returns early if no genres available (no empty blue box).
     
     Args:
         top_genres: List of genre dictionaries with genre and count
     """
     if not top_genres:
-        st.info("No genre data available")
         return
     
     import pandas as pd
@@ -383,12 +537,12 @@ def render_top_genres_chart(top_genres: list):
 def render_release_years_chart(release_years: dict):
     """
     Render a histogram of release years.
+    Returns early if no release years available (no empty blue box).
     
     Args:
         release_years: Dictionary mapping years to track counts
     """
     if not release_years:
-        st.info("No release year data available")
         return
     
     import pandas as pd
@@ -465,84 +619,130 @@ def render_era_chart(era_distribution: dict):
     st.plotly_chart(fig, use_container_width=True)
 
 
-def render_recommendations(recommendations: dict):
+def check_data_availability(playlist_id: str, graph_builder) -> dict:
     """
-    Render the recommendations section.
+    Check what data is available in the graph for conditional UI display.
+    
+    Args:
+        playlist_id: Spotify playlist ID
+        graph_builder: GraphBuilder instance with neo4j_client
+        
+    Returns:
+        Dictionary with booleans for data availability
+    """
+    try:
+        # Check for albums with release years
+        album_query = """
+        MATCH (p:Playlist {id: $playlist_id})-[:CONTAINS]->(:Track)-[:ON_ALBUM]->(al:Album)
+        WHERE al.release_year > 0
+        RETURN count(DISTINCT al) as album_count
+        """
+        album_result = graph_builder.neo4j_client.execute_query(album_query, {'playlist_id': playlist_id})
+        has_album_years = album_result and album_result[0].get('album_count', 0) > 0
+        
+        return {
+            'has_album_years': has_album_years
+        }
+    except Exception:
+        return {'has_album_years': False}
+
+
+def render_recommendations(recommendations: dict, data_availability: dict = None):
+    """
+    Render the recommendations section with song-level recommendations.
     
     Args:
         recommendations: Dictionary with recommendation lists
+        data_availability: Dictionary with booleans for data availability
     """
-    st.subheader("🎧 Personalized Recommendations")
+    st.subheader("🎧 Song Recommendations Based on Your Playlist")
+    st.markdown("<p style='color: #B3B3B3; margin-bottom: 1rem;'>Songs from your collection that best represent your taste</p>", unsafe_allow_html=True)
     
-    # Create tabs for different recommendation types
-    tab1, tab2, tab3 = st.tabs([
-        "By Genre",
-        "By Era",
-        "By Artist Network"
+    # Always show all three tabs with song-level recommendations
+    tab_similar, tab_era, tab_gems = st.tabs([
+        "By Similar Artists", 
+        "By Era", 
+        "Hidden Gems / Repeated Taste"
     ])
     
-    with tab1:
-        st.markdown("**Artists that share genres with your playlist:**")
-        genre_recs = recommendations.get('by_genre', [])
+    # By Similar Artists Tab
+    with tab_similar:
+        st.markdown("**Tracks from artists who define your playlist:**")
+        similar_recs = recommendations.get('by_similar_artists', [])
         
-        if genre_recs:
-            for rec in genre_recs:
+        if similar_recs:
+            for rec in similar_recs:
                 with st.container():
+                    year_info = f" ({rec.get('release_year')})" if rec.get('release_year') else ""
                     st.markdown(f"""
                     <div class="rec-card">
-                        <h4>🎵 {rec.get('artist_name', 'Unknown Artist')}</h4>
-                        <p style="color: #B3B3B3; font-size: 0.9rem;">
-                            Matching genres: {', '.join(rec.get('matching_genres', [])[:3])}
+                        <h4>🎵 {rec.get('track_name', 'Unknown Track')}</h4>
+                        <p style="color: #FFFFFF; font-size: 0.95rem; margin: 0.3rem 0;">
+                            <strong>{rec.get('artist_name', 'Unknown Artist')}</strong>
                         </p>
-                        <p style="color: #1DB954; font-style: italic;">
-                            💡 {rec.get('reason', '')}
+                        <p style="color: #B3B3B3; font-size: 0.85rem; margin: 0.2rem 0;">
+                            💿 {rec.get('album_name', 'Unknown Album')}{year_info}
+                        </p>
+                        <p style="color: #1DB954; font-style: italic; margin-top: 0.5rem;">
+                            💡 {rec.get('explanation', '')}
                         </p>
                     </div>
                     """, unsafe_allow_html=True)
         else:
-            st.info("No genre-based recommendations available yet.")
+            st.info("Loading song recommendations...")
     
-    with tab2:
-        st.markdown("**Artists active in similar time periods:**")
+    # By Era Tab
+    with tab_era:
+        st.markdown("**Tracks from the era that defines your playlist:**")
         era_recs = recommendations.get('by_era', [])
         
         if era_recs:
             for rec in era_recs:
                 with st.container():
+                    year = rec.get('release_year')
+                    year_display = f" ({year})" if year else ""
                     st.markdown(f"""
                     <div class="rec-card">
-                        <h4>🎵 {rec.get('artist_name', 'Unknown Artist')}</h4>
-                        <p style="color: #B3B3B3; font-size: 0.9rem;">
-                            Era: {rec.get('era', 'Unknown')}
+                        <h4>🎵 {rec.get('track_name', 'Unknown Track')}</h4>
+                        <p style="color: #FFFFFF; font-size: 0.95rem; margin: 0.3rem 0;">
+                            <strong>{rec.get('artist_name', 'Unknown Artist')}</strong>
                         </p>
-                        <p style="color: #1DB954; font-style: italic;">
-                            💡 {rec.get('reason', '')}
+                        <p style="color: #B3B3B3; font-size: 0.85rem; margin: 0.2rem 0;">
+                            💿 {rec.get('album_name', 'Unknown Album')}{year_display}
+                        </p>
+                        <p style="color: #1DB954; font-style: italic; margin-top: 0.5rem;">
+                            💡 {rec.get('explanation', 'Featured track from your collection')}
                         </p>
                     </div>
                     """, unsafe_allow_html=True)
         else:
-            st.info("No era-based recommendations available yet. Try a playlist with more tracks from the 2000s onwards.")
+            st.info("Loading era-based recommendations...")
     
-    with tab3:
-        st.markdown("**Artists frequently appearing with similar playlists:**")
-        network_recs = recommendations.get('by_network', [])
+    # Hidden Gems Tab
+    with tab_gems:
+        st.markdown("**Less obvious tracks that fit your taste:**")
+        gem_recs = recommendations.get('hidden_gems', [])
         
-        if network_recs:
-            for rec in network_recs:
+        if gem_recs:
+            for rec in gem_recs:
                 with st.container():
+                    year_info = f" ({rec.get('release_year')})" if rec.get('release_year') else ""
                     st.markdown(f"""
                     <div class="rec-card">
-                        <h4>🎵 {rec.get('artist_name', 'Unknown Artist')}</h4>
-                        <p style="color: #B3B3B3; font-size: 0.9rem;">
-                            Co-appearances: {rec.get('co_occurrence', 0)}
+                        <h4>🎵 {rec.get('track_name', 'Unknown Track')}</h4>
+                        <p style="color: #FFFFFF; font-size: 0.95rem; margin: 0.3rem 0;">
+                            <strong>{rec.get('artist_name', 'Unknown Artist')}</strong>
                         </p>
-                        <p style="color: #1DB954; font-style: italic;">
-                            💡 {rec.get('reason', '')}
+                        <p style="color: #B3B3B3; font-size: 0.85rem; margin: 0.2rem 0;">
+                            💿 {rec.get('album_name', 'Unknown Album')}{year_info}
+                        </p>
+                        <p style="color: #1DB954; font-style: italic; margin-top: 0.5rem;">
+                            💡 {rec.get('explanation', 'Hidden gem from your collection')}
                         </p>
                     </div>
                     """, unsafe_allow_html=True)
         else:
-            st.info("No network-based recommendations available yet.")
+            st.info("Loading hidden gems...")
 
 
 # =============================================================================
@@ -665,22 +865,43 @@ def main():
             
             if stats:
                 st.success(f"✅ Loaded playlist: **{stats['playlist_name']}**")
-                st.info(f"📊 Added {stats['tracks_added']} tracks, {stats['artists_added']} artists, {stats['albums_added']} albums, {stats['genres_added']} genres")
+                
+                # Generate and display comprehensive verification report
+                with st.spinner("Generating verification report..."):
+                    report = generate_graph_verificationReport(
+                        st.session_state.graph_builder,
+                        stats['playlist_id']
+                    )
+                    render_verification_report(report)
                 
                 # Analyze playlist
                 analysis = analyze_playlist(stats['playlist_id'])
                 
                 if analysis:
+                    # Check data availability for conditional rendering
+                    has_popularity = analysis.get('avg_popularity', 0) > 0
+                    has_release_years = bool(analysis.get('release_years', {}))
+                    
                     st.divider()
                     
                     # Metrics cards
                     st.subheader("📈 Playlist Overview")
-                    render_metrics_cards(analysis)
+                    has_popularity = render_metrics_cards(analysis)
+                    
+                    # Add metadata disclaimer when applicable
+                    if not has_popularity:
+                        st.markdown(
+                            "<div style='margin-top: 0.5rem; padding: 0.5rem 0; font-size: 0.75rem; color: #888;'>"
+                            "Some Spotify metadata such as popularity may not be available for this playlist."
+                            "</div>",
+                            unsafe_allow_html=True
+                        )
                     
                     # Charts section
                     st.divider()
                     st.subheader("📊 Detailed Analysis")
                     
+                    # Always show top artists and era chart
                     col_charts1, col_charts2 = st.columns(2)
                     
                     with col_charts1:
@@ -688,15 +909,21 @@ def main():
                         render_era_chart(analysis.get('era_distribution', {}))
                     
                     with col_charts2:
-                        render_top_genres_chart(analysis.get('top_genres', []))
-                        render_release_years_chart(analysis.get('release_years', {}))
+                        # Only render release years chart if data is available
+                        if has_release_years:
+                            render_release_years_chart(analysis.get('release_years', {}))
                     
                     # Get recommendations
                     recommendations = get_recommendations(stats['playlist_id'])
                     
                     if recommendations:
                         st.divider()
-                        render_recommendations(recommendations)
+                        # Check data availability for conditional tabs
+                        data_availability = check_data_availability(
+                            stats['playlist_id'],
+                            st.session_state.graph_builder
+                        )
+                        render_recommendations(recommendations, data_availability)
     
     # Footer
     st.divider()
