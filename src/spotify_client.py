@@ -254,7 +254,12 @@ class SpotifyClient:
                     if item is None:
                         continue
                     
-                    track_data = item.get('track')
+                    # Skip if playlist item is marked as local
+                    if item.get('is_local'):
+                        continue
+                    
+                    # Extract track data - Spotify API may use "track" or "item" key
+                    track_data = item.get('track') or item.get('item')
                     
                     # Skip None tracks
                     if track_data is None:
@@ -285,15 +290,15 @@ class SpotifyClient:
                     if album_data:
                         album_id = album_data.get('id', '')
                     
-                    # Build simplified track dictionary with safe defaults
-                    track = {
-                        'id': track_id,
-                        'name': track_data.get('name', 'Unknown'),
-                        'duration_ms': track_data.get('duration_ms', 0),
-                        'popularity': track_data.get('popularity', 0),
-                        'artists': artist_ids,
-                        'album': album_id
-                    }
+                    # Build Track object with safe defaults for all fields
+                    track = Track(
+                        id=track_id,
+                        name=track_data.get('name') or 'Unknown',
+                        duration_ms=track_data.get('duration_ms') or 0,
+                        popularity=track_data.get('popularity') or 0,
+                        artist_ids=artist_ids,
+                        album_id=album_id
+                    )
                     tracks.append(track)
                 
                 # Check if there are more pages
