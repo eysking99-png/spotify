@@ -163,58 +163,102 @@ def show_loading_screen():
     """
     st_spinner = st.empty()
     return st_spinner
-def build_graph(playlist_url: str):
+def build_graph(playlist_url: str, progress_bar=None, status_text=None):
     """
     Build the music graph from a Spotify playlist.
     
     Args:
         playlist_url: Spotify playlist URL or ID
+        progress_bar: Optional Streamlit progress bar widget
+        status_text: Optional Streamlit text placeholder for status messages
         
     Returns:
         dict: Build statistics
     """
+    current_step = "Initializing"
+    
+    def progress_callback(step: str, progress: float, message: str):
+        nonlocal current_step
+        current_step = step
+        if progress_bar is not None:
+            progress_bar.progress(progress, text=message)
+        if status_text is not None:
+            status_text.text(message)
+    
     try:
-        with st.spinner("Building music graph from playlist..."):
-            # Initialize graph builder
-            graph_builder = GraphBuilder()
-            
-            # Build the graph
-            stats = graph_builder.build_graph_from_playlist(playlist_url)
-            
-            # Store in session state
-            st.session_state.graph_builder = graph_builder
-            st.session_state.playlist_id = stats['playlist_id']
-            
-            return stats
-            
+        # Initialize graph builder
+        if status_text:
+            status_text.text("Initializing graph builder...")
+        graph_builder = GraphBuilder()
+        
+        # Build the graph with progress updates
+        stats = graph_builder.build_graph_from_playlist(
+            playlist_url,
+            progress_callback=progress_callback
+        )
+        
+        # Store in session state
+        st.session_state.graph_builder = graph_builder
+        st.session_state.playlist_id = stats['playlist_id']
+        
+        return stats
+        
     except ValueError as e:
-        st.error(f"Error: {e}")
+        error_msg = f"Error during {current_step}: {e}"
+        st.error(error_msg)
+        if progress_bar:
+            progress_bar.empty()
+        if status_text:
+            status_text.empty()
         return None
     except Exception as e:
-        st.error(f"An error occurred: {e}")
+        error_msg = f"Error during {current_step}: {e}"
+        st.error(error_msg)
+        if progress_bar:
+            progress_bar.empty()
+        if status_text:
+            status_text.empty()
         return None
 
 
-def analyze_playlist(playlist_id: str):
+def analyze_playlist(playlist_id: str, progress_bar=None, status_text=None):
     """
     Analyze a playlist and store results in session state.
     
     Args:
         playlist_id: Spotify playlist ID
+        progress_bar: Optional Streamlit progress bar widget
+        status_text: Optional Streamlit text placeholder for status messages
     """
     try:
-        with st.spinner("Analyzing playlist..."):
-            analyzer = Analyzer()
-            analysis = analyzer.generate_summary(playlist_id)
-            
-            # Store in session state
-            st.session_state.analyzer = analyzer
-            st.session_state.analysis = analysis
-            
-            return analysis
-            
+        if progress_bar:
+            progress_bar.progress(0.0, text="Running analysis...")
+        if status_text:
+            status_text.text("Running analysis...")
+        
+        analyzer = Analyzer()
+        
+        if progress_bar:
+            progress_bar.progress(0.5, text="Computing playlist statistics...")
+        
+        analysis = analyzer.generate_summary(playlist_id)
+        
+        if progress_bar:
+            progress_bar.progress(1.0, text="Analysis complete!")
+        
+        # Store in session state
+        st.session_state.analyzer = analyzer
+        st.session_state.analysis = analysis
+        
+        return analysis
+        
     except Exception as e:
-        st.error(f"Analysis error: {e}")
+        error_msg = f"Error during analysis: {e}"
+        st.error(error_msg)
+        if progress_bar:
+            progress_bar.empty()
+        if status_text:
+            status_text.empty()
         return None
 
 
@@ -354,26 +398,44 @@ def render_verification_report(report: dict):
 
 
 
-def get_recommendations(playlist_id: str):
+def get_recommendations(playlist_id: str, progress_bar=None, status_text=None):
     """
     Generate recommendations for a playlist.
     
     Args:
         playlist_id: Spotify playlist ID
+        progress_bar: Optional Streamlit progress bar widget
+        status_text: Optional Streamlit text placeholder for status messages
     """
     try:
-        with st.spinner("Finding recommendations..."):
-            recommender = Recommender()
-            recommendations = recommender.get_recommendations_summary(playlist_id)
-            
-            # Store in session state
-            st.session_state.recommender = recommender
-            st.session_state.recommendations = recommendations
-            
-            return recommendations
-            
+        if progress_bar:
+            progress_bar.progress(0.0, text="Generating song recommendations...")
+        if status_text:
+            status_text.text("Generating song recommendations...")
+        
+        recommender = Recommender()
+        
+        if progress_bar:
+            progress_bar.progress(0.5, text="Finding similar artists and hidden gems...")
+        
+        recommendations = recommender.get_recommendations_summary(playlist_id)
+        
+        if progress_bar:
+            progress_bar.progress(1.0, text="Recommendations ready!")
+        
+        # Store in session state
+        st.session_state.recommender = recommender
+        st.session_state.recommendations = recommendations
+        
+        return recommendations
+        
     except Exception as e:
-        st.error(f"Recommendation error: {e}")
+        error_msg = f"Error during recommendations: {e}"
+        st.error(error_msg)
+        if progress_bar:
+            progress_bar.empty()
+        if status_text:
+            status_text.empty()
         return None
 
 
@@ -859,23 +921,34 @@ def main():
     playlist_url = render_playlist_input()
     
     if playlist_url:
-        # Build graph and analyze
+        # Build graph and analyze with progress bar
         with st.container():
-            stats = build_graph(playlist_url)
+            # Create progress bar and status placeholder
+            progress_placeholder = st.empty()
+            status_placeholder = st.empty()
+            
+            with progress_placeholder.container():
+                progress_bar = st.progress(0.0, text="Starting analysis...")
+            
+            # Step 1-6: Build the graph
+            stats = build_graph(playlist_url, progress_bar, status_placeholder)
             
             if stats:
                 st.success(f"✅ Loaded playlist: **{stats['playlist_name']}**")
                 
                 # Generate and display comprehensive verification report
-                with st.spinner("Generating verification report..."):
-                    report = generate_graph_verificationReport(
-                        st.session_state.graph_builder,
-                        stats['playlist_id']
-                    )
-                    render_verification_report(report)
+                progress_bar.progress(0.92, text="Generating verification report...")
+                status_placeholder.text("Generating verification report...")
+                report = generate_graph_verificationReport(
+                    st.session_state.graph_builder,
+                    stats['playlist_id']
+                )
+                render_verification_report(report)
                 
-                # Analyze playlist
-                analysis = analyze_playlist(stats['playlist_id'])
+                # Step 7: Analyze playlist
+                progress_bar.progress(0.95, text="Running analysis...")
+                status_placeholder.text("Running analysis...")
+                analysis = analyze_playlist(stats['playlist_id'], progress_bar, status_placeholder)
                 
                 if analysis:
                     # Check data availability for conditional rendering
@@ -913,8 +986,14 @@ def main():
                         if has_release_years:
                             render_release_years_chart(analysis.get('release_years', {}))
                     
-                    # Get recommendations
-                    recommendations = get_recommendations(stats['playlist_id'])
+                    # Step 8: Get recommendations
+                    progress_bar.progress(0.98, text="Generating recommendations...")
+                    status_placeholder.text("Generating song recommendations...")
+                    recommendations = get_recommendations(stats['playlist_id'], progress_bar, status_placeholder)
+                    
+                    # Clear progress indicators when done
+                    progress_placeholder.empty()
+                    status_placeholder.empty()
                     
                     if recommendations:
                         st.divider()

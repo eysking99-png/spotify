@@ -45,7 +45,11 @@ class GraphBuilder:
         self._added_artists: Set[str] = set()
         self._added_albums: Set[str] = set()
     
-    def build_graph_from_playlist(self, playlist_url: str) -> Dict[str, Any]:
+    def build_graph_from_playlist(
+        self, 
+        playlist_url: str,
+        progress_callback=None
+    ) -> Dict[str, Any]:
         """
         Main function to build the complete graph from a Spotify playlist.
         
@@ -59,6 +63,8 @@ class GraphBuilder:
         
         Args:
             playlist_url: A Spotify playlist URL or ID
+            progress_callback: Optional callback function(step_name: str, progress: float, message: str)
+                Called with progress updates (0.0 to 1.0) at each step
             
         Returns:
             Dictionary with statistics about the graph building:
@@ -73,6 +79,14 @@ class GraphBuilder:
         """
         print("Starting graph build process...")
         
+        # Helper to call progress callback safely
+        def report_progress(step: str, progress: float, message: str):
+            if progress_callback:
+                try:
+                    progress_callback(step, progress, message)
+                except Exception:
+                    pass  # Ignore callback errors
+        
         # Statistics counters
         stats = {
             'tracks_added': 0,
@@ -83,12 +97,14 @@ class GraphBuilder:
         
         try:
             # Step 1: Extract playlist ID and get playlist info
+            report_progress("connect", 0.0, "Connecting to Spotify...")
             playlist_id = self.spotify_client.extract_playlist_id(playlist_url)
             print(f"Playlist ID: {playlist_id}")
             
             playlist_info = self.spotify_client.get_playlist_info(playlist_id)
             playlist_name = playlist_info.get('name', 'Unknown Playlist')
             print(f"Playlist name: {playlist_name}")
+            report_progress("fetch_playlist", 0.1, "Fetching playlist...")
             
             # Step 2: Create playlist node in Neo4j
             self.neo4j_client.create_playlist({
@@ -99,12 +115,14 @@ class GraphBuilder:
             })
             
             # Step 3: Fetch all tracks from playlist
+            report_progress("fetch_tracks", 0.2, "Fetching tracks...")
             print("Fetching tracks from playlist...")
             tracks = self.spotify_client.get_playlist_tracks(playlist_id)
             stats['tracks_added'] = len(tracks)
             
             # Step 4: Extract artists and albums from track data
             # Tracks now contain full artist and album info
+            report_progress("process_artists", 0.4, "Processing artists and albums...")
             artists_from_tracks = []
             albums_from_tracks = []
             all_artist_ids = set()
@@ -147,6 +165,7 @@ class GraphBuilder:
             print(f"Extracted {len(artists_from_tracks)} unique artists and {len(albums_from_tracks)} unique albums from tracks")
             
             # Step 5: Fetch additional artist details (genres, popularity) in batches
+            report_progress("fetch_artists", 0.5, "Fetching artist details...")
             print("Fetching artist details for genres and popularity...")
             artist_details = self.spotify_client.get_artist_details(list(all_artist_ids))
             
@@ -163,6 +182,7 @@ class GraphBuilder:
             stats['albums_added'] = len(albums_from_tracks)
             
             # Step 6: Create all nodes and relationships
+            report_progress("build_graph", 0.7, "Building Neo4j graph...")
             print("Creating graph nodes and relationships...")
             relationships = self._create_graph_data(
                 playlist_id, tracks, final_artists, albums_from_tracks
@@ -170,6 +190,7 @@ class GraphBuilder:
             stats['relationships_created'] = relationships
             
             # Step 7: Verify counts
+            report_progress("verify", 0.9, "Verifying graph data...")
             print("\n=== VERIFICATION ===")
             verification = self.verify_graph_counts(playlist_id)
             for key, value in verification.items():
@@ -181,6 +202,7 @@ class GraphBuilder:
             stats['playlist_name'] = playlist_name
             stats['verification'] = verification
             
+            report_progress("complete", 1.0, "Done!")
             print(f"Graph build complete! Added {relationships} relationships.")
             return stats
             
