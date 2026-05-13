@@ -1,0 +1,46 @@
+# Environment files (NEVER commit secrets!)
+.env
+.env.local
+.env.production
+
+# Python cache and bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+*.pyo
+
+# Virtual environment
+venv/
+env/
+.venv/
+
+# IDE settings
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Neo4j data (if using local instance)
+neo4j_data/
+
+# Test files (if you add tests later)
+tests/__pycache__/
+
+# Log files
+*.log
+
+# Streamlit cache
+.streamlit/
+
+# Temporary files
+*.tmp
+temp/.env
+.venv/
+__pycache__/
+.env

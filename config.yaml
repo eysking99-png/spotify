@@ -1,0 +1,53 @@
+# Spotify Playlist Recommender Configuration
+# This file contains non-sensitive settings
+
+# Application settings
+app:
+  name: "Spotify Playlist Analyzer"
+  version: "1.0.0"
+  description: "Analyze Spotify playlists and get personalized recommendations"
+
+# Spotify API settings
+spotify:
+  # Maximum number of tracks to fetch from a playlist
+  max_playlist_tracks: 100
+  # Number of artist IDs to batch in one API call (Spotify allows max 50)
+  artist_batch_size: 50
+  # Number of album IDs to batch in one API call
+  album_batch_size: 20
+  # Cache timeout for API responses (in seconds)
+  cache_timeout: 3600
+
+# Neo4j database settings
+neo4j:
+  # Connection retry attempts
+  max_retries: 3
+  # Delay between retries (seconds)
+  retry_delay: 2
+  # Batch size for creating relationships
+  relationship_batch_size: 100
+
+# Analysis settings
+analysis:
+  # Default number of top items to show
+  default_top_limit: 10
+  # Minimum popularity score to consider (0-100)
+  min_popularity: 20
+
+# Recommendation settings
+recommendations:
+  # Default number of recommendations
+  default_limit: 10
+  # Maximum similar artists to find per artist
+  max_similar_artists: 5
+  # Genre similarity threshold (0.0 to 1.0)
+  genre_similarity_threshold: 0.3
+
+# Visualization settings
+visualization:
+  # Chart color scheme
+  primary_color: "#1DB954"  # Spotify green
+  secondary_color: "#191414"  # Spotify dark
+  accent_color: "#535353"
+  # Chart height in pixels
+  chart_height: 400

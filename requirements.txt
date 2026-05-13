@@ -1,0 +1,23 @@
+# Spotify Playlist Analysis & Recommendation App Dependencies
+# Install with: pip install -r requirements.txt
+
+# Web framework
+streamlit>=1.28.0
+
+# Spotify API client
+spotipy>=2.23.0
+
+# Neo4j graph database driver
+neo4j>=5.14.0
+
+# Environment variable management
+python-dotenv>=1.0.0
+
+# Data manipulation
+pandas>=2.0.0
+
+# Interactive visualizations
+plotly>=5.18.0
+
+# HTTP requests (for additional API calls if needed)
+requests>=2.31.0
